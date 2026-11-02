@@ -20,6 +20,7 @@ namespace NMS_Reader.Services
         public bool MonolithChorus { get; set; } = false;// telepathic detuned entity chorus (S.T.A.L.K.E.R. Monolith)
         public bool WarmDrive { get; set; } = false;    // warm harmonic saturation (Vy'keen/Suit)
         public bool StudioCompressor { get; set; } = true; // speech clarity & density
+        public bool HoloterminusEffect { get; set; } = false; // Artemis & Apollo space holo-carrier & tape flutter
         public string CharacterMode { get; set; } = "wanderer";
 
         public void ApplySeedModulation(string seedText)
@@ -54,6 +55,7 @@ namespace NMS_Reader.Services
             EchoWet = 0.0;
             FormantShift = 1.0;
             IntercomClicks = false;
+            HoloterminusEffect = false;
 
             switch (presetName?.ToLowerInvariant())
             {
@@ -188,6 +190,7 @@ namespace NMS_Reader.Services
                     ExosuitMix = 0.30;
                     ExosuitRadio = true;
                     IntercomClicks = true;
+                    HoloterminusEffect = true;
                     CyberEffect = true;
                     WarmDrive = true;
                     ReverbWet = 0.30;
@@ -205,6 +208,7 @@ namespace NMS_Reader.Services
                     ExosuitMix = 0.30;
                     ExosuitRadio = true;
                     IntercomClicks = true;
+                    HoloterminusEffect = true;
                     CyberEffect = true;
                     WarmDrive = true;
                     ReverbWet = 0.08;
@@ -406,6 +410,12 @@ namespace NMS_Reader.Services
             if (config.MonolithChorus)
             {
                 ApplyMonolithChorus(samples, sampleRate);
+            }
+
+            // 8.5 Holoterminus Space Transmission Ambient & Carrier Hum (Artemis & Apollo)
+            if (config.HoloterminusEffect)
+            {
+                ApplyHoloterminusTransmission(samples, sampleRate);
             }
 
             // 9. Studio Dynamic Compressor (Voice Presence & Clarity)
@@ -747,6 +757,78 @@ namespace NMS_Reader.Services
             }
 
             return result;
+        }
+
+        private static void ApplyHoloterminusTransmission(float[] samples, int sampleRate)
+        {
+            if (samples == null || samples.Length == 0) return;
+
+            // 1. Dual-LFO Tape Flutter / Holographic Delay Wow
+            // Base delay ~4.0 ms, wobble ±1.2 ms with dual frequencies 1.35 Hz & 3.6 Hz
+            int maxDelay = (int)(0.010 * sampleRate);
+            if (maxDelay > 10)
+            {
+                float[] delayBuf = new float[maxDelay + 8];
+                int writeIdx = 0;
+                double lfoInc1 = 2.0 * Math.PI * 1.35 / sampleRate;
+                double lfoInc2 = 2.0 * Math.PI * 3.60 / sampleRate;
+                double lfoPhase1 = 0;
+                double lfoPhase2 = 0;
+                float baseDelay = maxDelay * 0.5f;
+                float modDepth = baseDelay * 0.35f;
+
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    delayBuf[writeIdx] = samples[i];
+
+                    double mod = Math.Sin(lfoPhase1) * 0.72 + Math.Sin(lfoPhase2) * 0.28;
+                    lfoPhase1 += lfoInc1;
+                    lfoPhase2 += lfoInc2;
+
+                    float curDelay = baseDelay + (float)(mod * modDepth);
+                    float readPos = writeIdx - curDelay;
+                    if (readPos < 0) readPos += delayBuf.Length;
+
+                    int idx0 = (int)readPos;
+                    int idx1 = (idx0 + 1) % delayBuf.Length;
+                    float frac = readPos - idx0;
+
+                    float delayed = delayBuf[idx0] * (1.0f - frac) + delayBuf[idx1] * frac;
+                    samples[i] = delayed;
+
+                    writeIdx = (writeIdx + 1) % delayBuf.Length;
+                }
+            }
+
+            // 2. Holoterminus Interstellar Carrier Drone & Hum
+            // Subtle 58 Hz low fundamental (-34 dB), 116 Hz harmonic (-40 dB), and 3.2 kHz carrier whine (-44 dB)
+            // Plus soft pink static tracking speech presence
+            double humInc1 = 2.0 * Math.PI * 58.0 / sampleRate;
+            double humInc2 = 2.0 * Math.PI * 116.0 / sampleRate;
+            double whineInc = 2.0 * Math.PI * 3240.0 / sampleRate;
+            double p1 = 0, p2 = 0, pw = 0;
+            var rnd = new Random(1616);
+
+            float pinkState = 0;
+
+            for (int i = 0; i < samples.Length; i++)
+            {
+                p1 += humInc1;
+                p2 += humInc2;
+                pw += whineInc;
+
+                float hum = (float)Math.Sin(p1) * 0.022f + (float)Math.Sin(p2) * 0.010f;
+                float whine = (float)Math.Sin(pw) * 0.006f;
+
+                // Subtle pink static
+                float white = (float)(rnd.NextDouble() * 2.0 - 1.0);
+                pinkState = pinkState * 0.92f + white * 0.08f;
+                float staticHiss = pinkState * 0.012f;
+
+                // Speech saturation & soft tape saturation
+                float s = samples[i] + hum + whine + staticHiss;
+                samples[i] = Math.Clamp(1.18f * s - 0.18f * (s * s * s), -1.0f, 1.0f);
+            }
         }
     }
 }

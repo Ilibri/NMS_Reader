@@ -106,6 +106,13 @@ namespace NMS_Reader
             AutoDetectCheck.IsChecked = _config.AutoDetectEnabled;
             OnlyNmsCheck.IsChecked = _config.OnlyInNms;
 
+            GameDuckingCheck.IsChecked = _config.GameDuckingEnabled;
+            GameDuckingSlider.Value = _config.GameDuckingVolume;
+            GameDuckingLabel.Text = $"{(int)(_config.GameDuckingVolume * 100)}%";
+            AudioDuckingService.Enabled = _config.GameDuckingEnabled;
+            AudioDuckingService.DuckTargetFraction = (float)_config.GameDuckingVolume;
+            UpdateEnglishVoiceButtonState();
+
             _isInitializing = false;
 
             // 3. Wire Auto-Detect Events
@@ -356,6 +363,7 @@ namespace NMS_Reader
 
         private void MainWindow_Closing(object? sender, CancelEventArgs e)
         {
+            AudioDuckingService.ForceRestore();
             _autoDetect.Stop();
             _speechService.Stop();
             _trayIcon.Dispose();
@@ -364,6 +372,7 @@ namespace NMS_Reader
 
         private void MainWindow_Closed(object? sender, EventArgs e)
         {
+            AudioDuckingService.ForceRestore();
             _dialogueDb?.Dispose();
             _dialogueDb?.Dispose();
             _autoDetect.Dispose();
@@ -1349,6 +1358,87 @@ namespace NMS_Reader
             if (_isInitializing || _config == null || TrayCheck == null) return;
             _config.MinimizeToTray = TrayCheck.IsChecked ?? true;
             _config.Save();
+        }
+
+        private void UpdateEnglishVoiceButtonState()
+        {
+            if (VoiceDownloadService.IsEnglishVoiceInstalled())
+            {
+                BtnDownloadEnglishVoice.Content = "✓ Lessac EN (Piper)";
+                BtnDownloadEnglishVoice.IsEnabled = true;
+                EnglishVoiceStatusText.Text = "Установлен";
+                EnglishVoiceStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x34, 0xD3, 0x99));
+            }
+            else
+            {
+                BtnDownloadEnglishVoice.Content = "🌐 Скачать Lessac EN (Piper)";
+                BtnDownloadEnglishVoice.IsEnabled = true;
+                EnglishVoiceStatusText.Text = "";
+            }
+        }
+
+        private void GameDuckingCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _config == null || GameDuckingCheck == null) return;
+            _config.GameDuckingEnabled = GameDuckingCheck.IsChecked ?? true;
+            AudioDuckingService.Enabled = _config.GameDuckingEnabled;
+            _config.Save();
+        }
+
+        private void GameDuckingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_isInitializing || _config == null || GameDuckingSlider == null || GameDuckingLabel == null) return;
+            _config.GameDuckingVolume = GameDuckingSlider.Value;
+            AudioDuckingService.DuckTargetFraction = (float)_config.GameDuckingVolume;
+            GameDuckingLabel.Text = $"{(int)(_config.GameDuckingVolume * 100)}%";
+            _config.Save();
+        }
+
+        private async void BtnDownloadEnglishVoice_Click(object sender, RoutedEventArgs e)
+        {
+            if (VoiceDownloadService.IsEnglishVoiceInstalled())
+            {
+                var enVoice = _speechService.Voices.FirstOrDefault(v => v.Id.Contains("lessac") || v.Id.Contains("en_US"));
+                if (enVoice != null)
+                {
+                    VoiceComboBox.SelectedItem = enVoice;
+                    _speechService.SetVoice(enVoice);
+                }
+                return;
+            }
+
+            BtnDownloadEnglishVoice.IsEnabled = false;
+            EnglishVoiceProgressBar.Visibility = Visibility.Visible;
+            EnglishVoiceProgressBar.Value = 0;
+            EnglishVoiceStatusText.Text = "Загрузка...";
+            EnglishVoiceStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x38, 0xBD, 0xF8));
+
+            var progress = new Progress<double>(p =>
+            {
+                EnglishVoiceProgressBar.Value = p * 100;
+                EnglishVoiceStatusText.Text = $"Загрузка: {(int)(p * 100)}%";
+            });
+
+            try
+            {
+                await VoiceDownloadService.DownloadEnglishVoiceAsync(progress);
+                _speechService.LoadVoices();
+                VoiceComboBox.ItemsSource = null;
+                VoiceComboBox.ItemsSource = _speechService.Voices;
+                UpdateEnglishVoiceButtonState();
+            }
+            catch (Exception ex)
+            {
+                EnglishVoiceStatusText.Text = "Ошибка сети";
+                EnglishVoiceStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44));
+                MessageBox.Show($"Не удалось скачать английскую модель: {ex.Message}", "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                UpdateEnglishVoiceButtonState();
+            }
+            finally
+            {
+                BtnDownloadEnglishVoice.IsEnabled = true;
+                EnglishVoiceProgressBar.Visibility = Visibility.Collapsed;
+            }
         }
     }
 }

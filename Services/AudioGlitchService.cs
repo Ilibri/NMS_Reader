@@ -6,25 +6,53 @@ using System.Text.RegularExpressions;
 
 namespace NMS_Reader.Services
 {
+    public enum SegmentKind
+    {
+        Speech,
+        Glitch,     // kzzzt / кзззт
+        VykeenGrah, // Грах! / Grah!
+        GekEheu,    // Эхеу! / Eheu!
+        AtlasPulse  // 16 // 16 // 16
+    }
+
     public class AudioSegment
     {
-        public bool IsGlitch { get; set; }
+        public SegmentKind Kind { get; set; } = SegmentKind.Speech;
+        public bool IsGlitch => Kind == SegmentKind.Glitch;
+        public bool IsAudioSting => Kind != SegmentKind.Speech;
         public string Text { get; set; } = string.Empty;
+
+        public AudioSegment(SegmentKind kind, string text)
+        {
+            Kind = kind;
+            Text = text;
+        }
 
         public AudioSegment(bool isGlitch, string text)
         {
-            IsGlitch = isGlitch;
+            Kind = isGlitch ? SegmentKind.Glitch : SegmentKind.Speech;
             Text = text;
         }
     }
 
+    /// <summary>
+    /// Service for detecting and splicing authentic audio stings into text:
+    /// - Radio interference & static bursts (// kzzzt //)
+    /// - Vy'keen guttural warrior roar (Грах! / Grah!)
+    /// - Gek avian greeting & chirps (Эхеу! / Eheu!)
+    /// - Atlas cosmic pulse & boundary anomalies (16 // 16 // 16)
+    /// </summary>
     public static class AudioGlitchService
     {
-        private static readonly Regex GlitchRegex = new(
-            @"(?:\/{1,2}\s*)?(?:\b|\b[_\*\[\(]*)(?:k[tz]+z+t*|к[тз]+з+t*|kzzzt|кзззт|ktzzzt)(?:[_\*\]\)]*\b)?(?:\s*\/{1,2})?",
+        private static readonly Regex MasterStingRegex = new(
+            @"(?<glitch>(?:\/{1,2}\s*)?(?:\b|\b[_\*\[\(]*)(?:k[tz]+z+t*|к[тз]+з+t*|kzzzt|кзззт|ktzzzt)(?:[_\*\]\)]*\b)?(?:\s*\/{1,2})?)|(?<vykeen>(?:\b|\b[_\*\[\(]*)(?:г+р+а+х+|g+r+a+h+)(?:[_\*\]\)]*\b)?[\!\?]?)|(?<gek>(?:\b|\b[_\*\[\(]*)(?:э+х+е+у+|e+h+e+u+)(?:[_\*\]\)]*\b)?[\!\?]?)|(?<atlas>(?:\b16\b(?:\s*[\/\,\.\-]+\s*\b16\b)+))",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly List<byte[]> CachedGlitchWavs = new();
+        private static byte[]? CachedVykeenWav = null;
+        private static byte[]? CachedGekWav = null;
+        private static byte[]? CachedAtlasWav = null;
+
         private static readonly Random Rnd = new();
         private static bool _initialized = false;
         private static readonly object _initLock = new();
@@ -44,6 +72,9 @@ namespace NMS_Reader.Services
         private static void LoadSamples()
         {
             CachedGlitchWavs.Clear();
+            CachedVykeenWav = null;
+            CachedGekWav = null;
+            CachedAtlasWav = null;
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             var searchPaths = new[]
@@ -70,11 +101,30 @@ namespace NMS_Reader.Services
                 {
                     try
                     {
+                        string name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
                         byte[] bytes = File.ReadAllBytes(file);
                         if (bytes.Length > 44 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F')
                         {
-                            CachedGlitchWavs.Add(bytes);
-                            Debug.WriteLine($"[AudioGlitchService] Loaded sample: {Path.GetFileName(file)} ({bytes.Length} bytes)");
+                            if (name.Contains("vykeen") || name.Contains("grah"))
+                            {
+                                CachedVykeenWav = bytes;
+                                Debug.WriteLine($"[AudioGlitchService] Loaded Vy'keen sting: {Path.GetFileName(file)}");
+                            }
+                            else if (name.Contains("gek") || name.Contains("eheu"))
+                            {
+                                CachedGekWav = bytes;
+                                Debug.WriteLine($"[AudioGlitchService] Loaded Gek sting: {Path.GetFileName(file)}");
+                            }
+                            else if (name.Contains("atlas") || name.Contains("pulse"))
+                            {
+                                CachedAtlasWav = bytes;
+                                Debug.WriteLine($"[AudioGlitchService] Loaded Atlas sting: {Path.GetFileName(file)}");
+                            }
+                            else
+                            {
+                                CachedGlitchWavs.Add(bytes);
+                                Debug.WriteLine($"[AudioGlitchService] Loaded glitch sample: {Path.GetFileName(file)}");
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -84,11 +134,22 @@ namespace NMS_Reader.Services
                 }
             }
 
-            // Fallback: If no sample files exist, generate procedural glitch sample in memory
+            // Fallback generation if disk samples are missing
             if (CachedGlitchWavs.Count == 0)
             {
-                Debug.WriteLine("[AudioGlitchService] No WAV samples found on disk. Generating procedural radio glitch fallback.");
                 CachedGlitchWavs.Add(GenerateProceduralGlitchWav(22050, 0.40));
+            }
+            if (CachedVykeenWav == null)
+            {
+                CachedVykeenWav = GenerateProceduralVykeenWav(22050);
+            }
+            if (CachedGekWav == null)
+            {
+                CachedGekWav = GenerateProceduralGekWav(22050);
+            }
+            if (CachedAtlasWav == null)
+            {
+                CachedAtlasWav = GenerateProceduralAtlasWav(22050);
             }
         }
 
@@ -97,10 +158,10 @@ namespace NMS_Reader.Services
             var segments = new List<AudioSegment>();
             if (string.IsNullOrWhiteSpace(text)) return segments;
 
-            var matches = GlitchRegex.Matches(text);
+            var matches = MasterStingRegex.Matches(text);
             if (matches.Count == 0)
             {
-                segments.Add(new AudioSegment(false, text.Trim()));
+                segments.Add(new AudioSegment(SegmentKind.Speech, text.Trim()));
                 return segments;
             }
 
@@ -112,11 +173,16 @@ namespace NMS_Reader.Services
                     string pre = text.Substring(lastIndex, match.Index - lastIndex).Trim(' ', '/', '-');
                     if (!string.IsNullOrWhiteSpace(pre))
                     {
-                        segments.Add(new AudioSegment(false, pre));
+                        segments.Add(new AudioSegment(SegmentKind.Speech, pre));
                     }
                 }
 
-                segments.Add(new AudioSegment(true, match.Value));
+                SegmentKind kind = SegmentKind.Glitch;
+                if (match.Groups["vykeen"].Success) kind = SegmentKind.VykeenGrah;
+                else if (match.Groups["gek"].Success) kind = SegmentKind.GekEheu;
+                else if (match.Groups["atlas"].Success) kind = SegmentKind.AtlasPulse;
+
+                segments.Add(new AudioSegment(kind, match.Value));
                 lastIndex = match.Index + match.Length;
             }
 
@@ -125,11 +191,27 @@ namespace NMS_Reader.Services
                 string post = text.Substring(lastIndex).Trim(' ', '/', '-');
                 if (!string.IsNullOrWhiteSpace(post))
                 {
-                    segments.Add(new AudioSegment(false, post));
+                    segments.Add(new AudioSegment(SegmentKind.Speech, post));
                 }
             }
 
             return segments;
+        }
+
+        public static byte[] GetStingWav(SegmentKind kind)
+        {
+            EnsureInitialized();
+
+            lock (_initLock)
+            {
+                return kind switch
+                {
+                    SegmentKind.VykeenGrah => CachedVykeenWav ?? GenerateProceduralVykeenWav(22050),
+                    SegmentKind.GekEheu => CachedGekWav ?? GenerateProceduralGekWav(22050),
+                    SegmentKind.AtlasPulse => CachedAtlasWav ?? GenerateProceduralAtlasWav(22050),
+                    _ => GetGlitchWav()
+                };
+            }
         }
 
         public static byte[] GetGlitchWav()
@@ -159,10 +241,7 @@ namespace NMS_Reader.Services
                 if (wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F')
                     continue;
 
-                int sampleRate = BitConverter.ToInt32(wav, 24);
                 int bitsPerSample = BitConverter.ToInt16(wav, 34);
-                int numChannels = BitConverter.ToInt16(wav, 22);
-
                 if (bitsPerSample != 16) continue;
 
                 int headerOffset = -1;
@@ -181,7 +260,6 @@ namespace NMS_Reader.Services
                 int count = dataLen / 2;
                 if (count <= 0) continue;
 
-                // Read short samples
                 short[] block = new short[count];
                 for (int i = 0; i < count; i++)
                 {
@@ -206,7 +284,6 @@ namespace NMS_Reader.Services
                 return Array.Empty<byte>();
             }
 
-            // Write standard 16-bit Mono WAV
             int totalBytes = allSamples.Count * 2;
             byte[] result = new byte[44 + totalBytes];
 
@@ -215,15 +292,15 @@ namespace NMS_Reader.Services
             BitConverter.GetBytes(36 + totalBytes).CopyTo(result, 4);
             result[8] = (byte)'W'; result[9] = (byte)'A'; result[10] = (byte)'V'; result[11] = (byte)'E';
 
-            // fmt 
+            // fmt
             result[12] = (byte)'f'; result[13] = (byte)'m'; result[14] = (byte)'t'; result[15] = (byte)' ';
-            BitConverter.GetBytes(16).CopyTo(result, 16);          // Subchunk1Size
-            BitConverter.GetBytes((short)1).CopyTo(result, 20);    // PCM
-            BitConverter.GetBytes((short)1).CopyTo(result, 22);    // Mono
-            BitConverter.GetBytes(targetSampleRate).CopyTo(result, 24); // SampleRate
-            BitConverter.GetBytes(targetSampleRate * 2).CopyTo(result, 28); // ByteRate
-            BitConverter.GetBytes((short)2).CopyTo(result, 32);    // BlockAlign
-            BitConverter.GetBytes((short)16).CopyTo(result, 34);   // BitsPerSample
+            BitConverter.GetBytes(16).CopyTo(result, 16);
+            BitConverter.GetBytes((short)1).CopyTo(result, 20);
+            BitConverter.GetBytes((short)1).CopyTo(result, 22);
+            BitConverter.GetBytes(targetSampleRate).CopyTo(result, 24);
+            BitConverter.GetBytes(targetSampleRate * 2).CopyTo(result, 28);
+            BitConverter.GetBytes((short)2).CopyTo(result, 32);
+            BitConverter.GetBytes((short)16).CopyTo(result, 34);
 
             // data
             result[36] = (byte)'d'; result[37] = (byte)'a'; result[38] = (byte)'t'; result[39] = (byte)'a';
@@ -243,19 +320,16 @@ namespace NMS_Reader.Services
             short[] pcm = new short[numSamples];
             var rnd = new Random(42);
 
-            // Synthesize bandpassed white noise with burst flutter
             double b0 = 0.2, b1 = 0.0, b2 = -0.2, a1 = -1.2, a2 = 0.6;
             double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
 
             for (int i = 0; i < numSamples; i++)
             {
                 double white = (rnd.NextDouble() * 2.0 - 1.0);
-                // Bandpass IIR filter around 1800 Hz
                 double filtered = b0 * white + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
                 x2 = x1; x1 = white;
                 y2 = y1; y1 = filtered;
 
-                // Envelope: burst attack, crackle flutter, quick decay
                 double progress = (double)i / numSamples;
                 double env = Math.Exp(-progress * 5.0) * (0.8 + 0.2 * Math.Sin(progress * 60.0));
                 if (progress < 0.05) env *= (progress / 0.05);
@@ -263,7 +337,126 @@ namespace NMS_Reader.Services
                 pcm[i] = (short)Math.Clamp(filtered * env * 28000.0, -32767.0, 32767.0);
             }
 
-            int totalBytes = numSamples * 2;
+            return PackPcmToWav(pcm, sampleRate);
+        }
+
+        public static byte[] GenerateProceduralVykeenWav(int sampleRate)
+        {
+            double duration = 0.48;
+            int numSamples = (int)(duration * sampleRate);
+            short[] pcm = new short[numSamples];
+
+            double phase1 = 0.0, phase2 = 0.0, phase3 = 0.0;
+            double f0 = 92.0;
+
+            for (int i = 0; i < numSamples; i++)
+            {
+                double t = (double)i / sampleRate;
+                double env = t < 0.025 ? (t / 0.025) : Math.Exp(-(t - 0.025) * 6.5);
+                double currentF = f0 * (1.15 - 0.25 * (t / duration));
+
+                phase1 += 2.0 * Math.PI * currentF / sampleRate;
+                phase2 += 2.0 * Math.PI * (currentF * 2.0) / sampleRate;
+                phase3 += 2.0 * Math.PI * (currentF * 3.0) / sampleRate;
+
+                double gravel = Math.Sin(phase1 * 0.5) * 0.35;
+                double vocal = Math.Sin(phase1) + 0.6 * Math.Sin(phase2) + 0.35 * Math.Sin(phase3) + gravel;
+                double distorted = Math.Tanh(vocal * 2.4) + 0.15 * (vocal * vocal);
+
+                if (t < 0.045)
+                {
+                    double click = Math.Sin(2.0 * Math.PI * 320.0 * t) * (1.0 - t / 0.045) * 0.8;
+                    distorted += click;
+                }
+
+                pcm[i] = (short)Math.Clamp(distorted * env * 28000.0, -32767.0, 32767.0);
+            }
+
+            return PackPcmToWav(pcm, sampleRate);
+        }
+
+        public static byte[] GenerateProceduralGekWav(int sampleRate)
+        {
+            double duration = 0.38;
+            int numSamples = (int)(duration * sampleRate);
+            short[] pcm = new short[numSamples];
+            double phase = 0.0;
+
+            for (int i = 0; i < numSamples; i++)
+            {
+                double t = (double)i / sampleRate;
+                double env, freq;
+
+                if (t < 0.16)
+                {
+                    double subT = t;
+                    env = Math.Pow(Math.Sin(Math.PI * (subT / 0.16)), 1.5);
+                    freq = 1600.0 + 800.0 * (subT / 0.16);
+                }
+                else if (t < 0.20)
+                {
+                    env = 0.0;
+                    freq = 2000.0;
+                }
+                else
+                {
+                    double subT = t - 0.20;
+                    env = Math.Pow(Math.Sin(Math.PI * (subT / 0.18)), 1.5) * 0.9;
+                    freq = 2100.0 + 700.0 * (subT / 0.18);
+                }
+
+                double trill = 0.75 + 0.25 * Math.Sin(2.0 * Math.PI * 38.0 * t);
+                phase += 2.0 * Math.PI * freq / sampleRate;
+                double val = (Math.Sin(phase) + 0.25 * Math.Sin(phase * 2.0)) * env * trill;
+
+                pcm[i] = (short)Math.Clamp(val * 27000.0, -32767.0, 32767.0);
+            }
+
+            return PackPcmToWav(pcm, sampleRate);
+        }
+
+        public static byte[] GenerateProceduralAtlasWav(int sampleRate)
+        {
+            double duration = 0.95;
+            int numSamples = (int)(duration * sampleRate);
+            short[] pcm = new short[numSamples];
+
+            double phaseSub = 0.0, phaseRes1 = 0.0, phaseRes2 = 0.0;
+
+            for (int i = 0; i < numSamples; i++)
+            {
+                double t = (double)i / sampleRate;
+                double env, subF;
+
+                if (t < 0.12)
+                {
+                    env = Math.Pow(t / 0.12, 2.0);
+                    subF = 65.0;
+                }
+                else
+                {
+                    env = Math.Exp(-(t - 0.12) * 4.2);
+                    subF = 65.0 - 18.0 * ((t - 0.12) / (duration - 0.12));
+                }
+
+                phaseSub += 2.0 * Math.PI * subF / sampleRate;
+                double sub = Math.Sin(phaseSub);
+
+                double resEnv = Math.Exp(-t * 5.0);
+                phaseRes1 += 2.0 * Math.PI * 264.0 / sampleRate;
+                phaseRes2 += 2.0 * Math.PI * 528.0 / sampleRate;
+                double res = (Math.Sin(phaseRes1) * 0.4 + Math.Sin(phaseRes2) * 0.25) * resEnv;
+
+                double total = (sub * 0.85 + res * 0.35) * env;
+                pcm[i] = (short)Math.Clamp(total * 28000.0, -32767.0, 32767.0);
+            }
+
+            return PackPcmToWav(pcm, sampleRate);
+        }
+
+        private static byte[] PackPcmToWav(short[] pcm, int sampleRate)
+        {
+            int totalBytes = pcm.Length * 2;
             byte[] result = new byte[44 + totalBytes];
 
             result[0] = (byte)'R'; result[1] = (byte)'I'; result[2] = (byte)'F'; result[3] = (byte)'F';
@@ -282,7 +475,7 @@ namespace NMS_Reader.Services
             result[36] = (byte)'d'; result[37] = (byte)'a'; result[38] = (byte)'t'; result[39] = (byte)'a';
             BitConverter.GetBytes(totalBytes).CopyTo(result, 40);
 
-            for (int i = 0; i < numSamples; i++)
+            for (int i = 0; i < pcm.Length; i++)
             {
                 BitConverter.GetBytes(pcm[i]).CopyTo(result, 44 + i * 2);
             }

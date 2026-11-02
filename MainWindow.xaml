@@ -383,6 +383,35 @@
 
                     <CheckBox x:Name="TrayCheck" Content="Сворачивать в трей при нажатии «—»" IsChecked="True" 
                               Checked="TrayCheck_Changed" Unchecked="TrayCheck_Changed"/>
+
+                    <Separator Background="#212838" Margin="0,4,0,8"/>
+
+                    <TextBlock Text="ЗВУКОВОЕ ПОГРУЖЕНИЕ (WASAPI)" Style="{StaticResource CardHeader}"/>
+                    <TextBlock Text="Авто-приглушение игры и кинематографичность" Style="{StaticResource CardSubtitle}"/>
+
+                    <CheckBox x:Name="GameDuckingCheck" Content="Приглушать звук игры при речи" IsChecked="True" 
+                              Foreground="#38bdf8" FontWeight="SemiBold" Checked="GameDuckingCheck_Changed" Unchecked="GameDuckingCheck_Changed"/>
+
+                    <DockPanel Margin="0,0,0,2">
+                        <TextBlock Text="Громкость NMS при речи:" Foreground="#94a3b8" FontSize="11"/>
+                        <TextBlock x:Name="GameDuckingLabel" Text="35%" Foreground="#38bdf8" FontWeight="Bold" FontSize="11" DockPanel.Dock="Right"/>
+                    </DockPanel>
+                    <Slider x:Name="GameDuckingSlider" Minimum="0.10" Maximum="0.80" Value="0.35" TickFrequency="0.05" IsSnapToTickEnabled="True" 
+                            Margin="0,0,0,8" ValueChanged="GameDuckingSlider_ValueChanged"/>
+
+                    <Separator Background="#212838" Margin="0,2,0,8"/>
+
+                    <TextBlock Text="АНГЛИЙСКИЙ ГОЛОС (PIPER EN)" Style="{StaticResource CardHeader}"/>
+                    <TextBlock Text="Авто-озвучка англоязычных диалогов" Style="{StaticResource CardSubtitle}"/>
+
+                    <DockPanel Margin="0,0,0,4">
+                        <Button x:Name="BtnDownloadEnglishVoice" Content="🌐 Скачать Lessac EN (Piper)" 
+                                Style="{StaticResource PresetBtn}" Padding="8,4" Click="BtnDownloadEnglishVoice_Click"/>
+                        <TextBlock x:Name="EnglishVoiceStatusText" Text="" Foreground="#34d399" FontSize="11" 
+                                   VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </DockPanel>
+                    <ProgressBar x:Name="EnglishVoiceProgressBar" Height="4" Background="#1e293b" Foreground="#38bdf8" 
+                                 BorderThickness="0" Visibility="Collapsed" Margin="0,2,0,4"/>
                 </StackPanel>
             </Border>
 

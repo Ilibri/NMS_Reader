@@ -71,7 +71,7 @@ namespace NMS_Reader.Services
             return path;
         }
 
-        private void LoadVoices()
+        public void LoadVoices()
         {
             Voices.Clear();
 
@@ -215,6 +215,8 @@ namespace NMS_Reader.Services
                 }
                 catch { }
                 _player = null;
+
+                AudioDuckingService.Unduck();
             }
         }
 
@@ -260,6 +262,7 @@ namespace NMS_Reader.Services
                 token = _currentSpeechCts.Token;
             }
 
+            AudioDuckingService.Duck();
             try
             {
                 var activeVoice = GetVoiceForText(text) ?? CurrentVoice;
@@ -283,6 +286,10 @@ namespace NMS_Reader.Services
                 lock (_lock) { IsSpeaking = false; }
                 Debug.WriteLine($"[Speech Error]: {ex.Message}");
                 onComplete?.Invoke();
+            }
+            finally
+            {
+                AudioDuckingService.Unduck();
             }
         }
 
@@ -394,8 +401,8 @@ namespace NMS_Reader.Services
             var segments = AudioGlitchService.SegmentText(sentence);
             if (segments.Count == 0) return null;
 
-            // Fast path: standard speech with no glitch markers
-            if (segments.Count == 1 && !segments[0].IsGlitch)
+            // Fast path: standard speech with no audio stings/glitches
+            if (segments.Count == 1 && !segments[0].IsAudioSting)
             {
                 return await SynthesizeWithPiper(segments[0].Text, voice, rate, noiseScale, sentenceSilence, token);
             }
@@ -405,9 +412,9 @@ namespace NMS_Reader.Services
             {
                 if (token.IsCancellationRequested || !IsSpeaking) return null;
 
-                if (seg.IsGlitch)
+                if (seg.IsAudioSting)
                 {
-                    wavParts.Add(AudioGlitchService.GetGlitchWav());
+                    wavParts.Add(AudioGlitchService.GetStingWav(seg.Kind));
                 }
                 else if (!string.IsNullOrWhiteSpace(seg.Text))
                 {
@@ -641,9 +648,9 @@ namespace NMS_Reader.Services
                 {
                     if (token.IsCancellationRequested || !IsSpeaking) return;
 
-                    if (seg.IsGlitch)
+                    if (seg.IsAudioSting)
                     {
-                        wavParts.Add(AudioGlitchService.GetGlitchWav());
+                        wavParts.Add(AudioGlitchService.GetStingWav(seg.Kind));
                     }
                     else if (!string.IsNullOrWhiteSpace(seg.Text))
                     {
@@ -700,6 +707,7 @@ namespace NMS_Reader.Services
         public void Dispose()
         {
             Stop();
+            AudioDuckingService.ForceRestore();
             PiperDaemonService.StopDaemon();
             _winRtSynth.Dispose();
         }

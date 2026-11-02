@@ -182,7 +182,7 @@ namespace NMS_Reader.Services
         };
 
         private static readonly Regex GlitchWordRegex = new(
-            @"^(?:k[tz]+z+t*|к[тз]+з+t*|kzzzt|кзззт|ktzzzt)$",
+            @"^(?:k[tz]+z+t*|к[тз]+з+t*|kzzzt|кзззт|ktzzzt|grah|грах|eheu|эхеу)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static string FilterAlienGibberish(string text)

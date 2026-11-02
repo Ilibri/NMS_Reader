@@ -35,6 +35,11 @@ namespace NMS_Reader.Models
         public bool MonolithChorus { get; set; } = false;
         public bool WarmDrive { get; set; } = false;
         public bool StudioCompressor { get; set; } = true;
+        public bool HoloterminusEffect { get; set; } = false; // Artemis & Apollo space holo-carrier & tape flutter
+
+        // Audio Immersion & Ducking
+        public bool GameDuckingEnabled { get; set; } = true; // Smoothly duck NMS audio during speech
+        public double GameDuckingVolume { get; set; } = 0.35; // 35% of game volume during dialogue
 
         // Scanning & Automation
         public bool SkipTitle { get; set; } = true;
@@ -76,6 +81,7 @@ namespace NMS_Reader.Models
             MonolithChorus = MonolithChorus,
             WarmDrive = WarmDrive,
             StudioCompressor = StudioCompressor,
+            HoloterminusEffect = HoloterminusEffect,
             CharacterMode = CharacterMode
         };
 
