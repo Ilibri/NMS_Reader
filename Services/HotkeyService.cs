@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -25,8 +25,15 @@ namespace NMS_Reader.Services
         private readonly Dictionary<int, Action> _callbacks = new();
         private int _currentId = 1;
 
-        public event Action? OnDialogHotkeyPressed;
+        public event Action? OnScanHotkeyPressed;
         public event Action? OnStopHotkeyPressed;
+
+        // Backward compatibility
+        public event Action? OnDialogHotkeyPressed
+        {
+            add => OnScanHotkeyPressed += value;
+            remove => OnScanHotkeyPressed -= value;
+        }
 
         public void Initialize(Window window, HwndSourceHook? extraHook = null)
         {
@@ -39,8 +46,11 @@ namespace NMS_Reader.Services
                 _source?.AddHook(extraHook);
             }
 
-            Register(MOD_NONE, VK_F4, () => OnDialogHotkeyPressed?.Invoke());
-            Register(MOD_NONE, VK_F3, () => OnStopHotkeyPressed?.Invoke());
+            // F3 = Зачитать диалог (всегда сканирует и начинает чтение)
+            Register(MOD_NONE, VK_F3, () => OnScanHotkeyPressed?.Invoke());
+
+            // F4 = Остановить речь (мгновенная остановка чтения)
+            Register(MOD_NONE, VK_F4, () => OnStopHotkeyPressed?.Invoke());
         }
 
         private void Register(uint modifier, uint vk, Action callback)

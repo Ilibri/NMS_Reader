@@ -57,6 +57,7 @@ namespace NMS_Reader.Services
         private NOTIFYICONDATA _nid;
 
         public event Action? OnRequestScan;
+        public event Action? OnRequestStop;
         public event Action? OnRequestExit;
 
         public TrayIconService(Window window)
@@ -126,14 +127,18 @@ namespace NMS_Reader.Services
             var openItem = new MenuItem { Header = "Открыть NMS_Reader", FontWeight = FontWeights.Bold };
             openItem.Click += (s, e) => RestoreWindow();
 
-            var scanItem = new MenuItem { Header = "Запустить чтение (F4)" };
+            var scanItem = new MenuItem { Header = "Зачитать диалог (F3)" };
             scanItem.Click += (s, e) => OnRequestScan?.Invoke();
+
+            var stopItem = new MenuItem { Header = "Остановить речь (F4)" };
+            stopItem.Click += (s, e) => OnRequestStop?.Invoke();
 
             var exitItem = new MenuItem { Header = "Выход" };
             exitItem.Click += (s, e) => OnRequestExit?.Invoke();
 
             menu.Items.Add(openItem);
             menu.Items.Add(scanItem);
+            menu.Items.Add(stopItem);
             menu.Items.Add(new Separator());
             menu.Items.Add(exitItem);
 

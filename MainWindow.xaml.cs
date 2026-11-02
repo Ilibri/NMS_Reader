@@ -255,12 +255,13 @@ namespace NMS_Reader
             try
             {
                 _trayIcon.Initialize();
-                _trayIcon.OnRequestScan += () => Dispatcher.Invoke(HandleF3Toggle);
+                _trayIcon.OnRequestScan += () => Dispatcher.Invoke(HandleF3Scan);
+                _trayIcon.OnRequestStop += () => Dispatcher.Invoke(HandleF4Stop);
                 _trayIcon.OnRequestExit += () => Dispatcher.Invoke(ExitApplication);
             }
             catch { }
 
-            // 5. Initialize Global Hotkeys (F3 toggle read/stop, F4 alias)
+            // 5. Initialize Global Hotkeys (F3 = Scan/Read, F4 = Stop)
             try
             {
                 _hotkeyService.Initialize(this, (IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
@@ -269,8 +270,8 @@ namespace NMS_Reader
                     return IntPtr.Zero;
                 });
 
-                _hotkeyService.OnDialogHotkeyPressed += () => Dispatcher.Invoke(HandleF3Toggle);
-                _hotkeyService.OnStopHotkeyPressed += () => Dispatcher.Invoke(HandleF3Toggle);
+                _hotkeyService.OnScanHotkeyPressed += () => Dispatcher.Invoke(HandleF3Scan);
+                _hotkeyService.OnStopHotkeyPressed += () => Dispatcher.Invoke(HandleF4Stop);
             }
             catch (Exception ex)
             {
@@ -286,7 +287,7 @@ namespace NMS_Reader
             else
             {
                 _autoDetect.Stop();
-                SetStatus("Режим ожидания (F3: зачитать / остановить)", "ready");
+                SetStatus("Режим ожидания (F3: зачитать, F4: стоп)", "ready");
             }
 
             // 7. Update initial active preset button & load preset from active profile
@@ -346,10 +347,15 @@ namespace NMS_Reader
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.F3 || e.Key == Key.F4)
+            if (e.Key == Key.F3)
             {
                 e.Handled = true;
-                HandleF3Toggle();
+                HandleF3Scan();
+            }
+            else if (e.Key == Key.F4)
+            {
+                e.Handled = true;
+                HandleF4Stop();
             }
         }
 
@@ -409,27 +415,34 @@ namespace NMS_Reader
             });
         }
 
-        private void HandleF3Toggle()
+        private void HandleF3Scan()
         {
+            // F3 ВСЕГДА выполняет зачитку текущего экрана!
+            // Если предыдущая озвучка еще играет, сбрасываем ее и сразу читаем новый текст
             if (_speechService.IsSpeaking || _isProcessing || _activePlaybackCts != null)
             {
-                HardStopSpeech();
+                try
+                {
+                    _activePlaybackCts?.Cancel();
+                    _activePlaybackCts?.Dispose();
+                }
+                catch { }
+                _activePlaybackCts = null;
+                _speechService.Stop();
+                AudioDuckingService.ForceRestore();
             }
-            else
-            {
-                TriggerScan();
-            }
+
+            TriggerScan();
+        }
+
+        private void HandleF4Stop()
+        {
+            // F4 ВСЕГДА выполняет мгновенную остановку
+            HardStopSpeech();
         }
 
         private async void TriggerScan()
         {
-            if (_isProcessing)
-            {
-                HardStopSpeech();
-                return;
-            }
-            _isProcessing = true;
-
             try
             {
                 _activePlaybackCts?.Cancel();
@@ -438,6 +451,7 @@ namespace NMS_Reader
             catch { }
             _activePlaybackCts = new CancellationTokenSource();
             var token = _activePlaybackCts.Token;
+            _isProcessing = true;
 
             SetStatus("Сканирование экрана...", "busy");
 
@@ -460,14 +474,40 @@ namespace NMS_Reader
                     string cleaned = NmsTextCleaner.Clean(rawLines, _config.SkipTitle, _config.SkipChoices);
                     if (string.IsNullOrWhiteSpace(cleaned))
                     {
-                        SetStatus("Диалог не обнаружен (F3: зачитать)", "ready");
-                        return;
+                        // Адаптивный fallback: на Монолитах, терминалах Атласа или 21:9 мониторах
+                        // текст диалога может начинаться выше (Y: 25%..98%)
+                        using var fallbackBmp = _ocrService.CaptureScreenArea(3, 75, 25, 98);
+                        var fallbackSegments = await _ocrService.RecognizeDialogueSegmentsAsync(fallbackBmp, _config.SkipTitle, _config.SkipChoices);
+                        if (fallbackSegments.Count > 0)
+                        {
+                            segments = fallbackSegments;
+                        }
+                        else
+                        {
+                            var fallbackLines = await _ocrService.RecognizeFromBitmapAsync(fallbackBmp, _config.SkipChoices);
+                            cleaned = NmsTextCleaner.Clean(fallbackLines, _config.SkipTitle, _config.SkipChoices);
+                            if (!string.IsNullOrWhiteSpace(cleaned))
+                            {
+                                string textForHint = (fallbackLines.Count > 0 ? fallbackLines[0] + " " : "") + cleaned;
+                                string detectedRace = _ocrService.DetectRaceFromBitmap(fallbackBmp, textForHint);
+                                segments.Add(new DialogueSegment(detectedRace, cleaned));
+                            }
+                            else
+                            {
+                                SetStatus("Диалог не обнаружен (F3: зачитать, F4: стоп)", "ready");
+                                return;
+                            }
+                        }
                     }
-
-                    string textForHint = (rawLines.Count > 0 ? rawLines[0] + " " : "") + cleaned;
-                    string detectedRace = _ocrService.DetectRaceFromBitmap(bmp, textForHint);
-                    segments.Add(new DialogueSegment(detectedRace, cleaned));
+                    else
+                    {
+                        string textForHint = (rawLines.Count > 0 ? rawLines[0] + " " : "") + cleaned;
+                        string detectedRace = _ocrService.DetectRaceFromBitmap(bmp, textForHint);
+                        segments.Add(new DialogueSegment(detectedRace, cleaned));
+                    }
                 }
+
+                if (segments.Count == 0 || token.IsCancellationRequested) return;
 
                 LogTimestamp.Text = $"Запись от {DateTime.Now:HH:mm:ss}";
                 LoreTextBox.Text = string.Join("\n\n", segments.Select(s => s.Text));
@@ -562,12 +602,12 @@ namespace NMS_Reader
 
                 if (!token.IsCancellationRequested)
                 {
-                    SetStatus("Режим ожидания (F3: зачитать / остановить)", "ready");
+                    SetStatus("Режим ожидания (F3: зачитать, F4: стоп)", "ready");
                 }
             }
             catch (OperationCanceledException)
             {
-                // Stopped cleanly by user via F3
+                // Stopped cleanly by user via F4 or new F3
             }
             catch (Exception ex)
             {
@@ -576,6 +616,7 @@ namespace NMS_Reader
             finally
             {
                 _isProcessing = false;
+                _activePlaybackCts = null;
             }
         }
 
@@ -592,17 +633,18 @@ namespace NMS_Reader
             _speechService.Stop();
             _autoDetect.SuppressCurrentDialogue();
             _isProcessing = false;
-            SetStatus("Озвучка остановлена (F3: зачитать)", "ready");
+            AudioDuckingService.ForceRestore();
+            SetStatus("Озвучка остановлена (F3: зачитать, F4: стоп)", "ready");
         }
 
         private void BtnStop_Click(object sender, RoutedEventArgs e)
         {
-            HandleF3Toggle();
+            HandleF4Stop();
         }
 
         private void BtnManualScan_Click(object sender, RoutedEventArgs e)
         {
-            HandleF3Toggle();
+            HandleF3Scan();
         }
 
         private async void BtnTest_Click(object sender, RoutedEventArgs e)
@@ -610,7 +652,8 @@ namespace NMS_Reader
             if (_speechService.IsSpeaking)
             {
                 _speechService.Stop();
-                SetStatus("Воспроизведение остановлено (F3)", "ready");
+                AudioDuckingService.ForceRestore();
+                SetStatus("Воспроизведение остановлено (F4: стоп)", "ready");
                 return;
             }
 
@@ -1332,7 +1375,7 @@ namespace NMS_Reader
             else
             {
                 _autoDetect.Stop();
-                SetStatus("Режим ожидания (F3: зачитать / остановить)", "ready");
+                SetStatus("Режим ожидания (F3: зачитать, F4: стоп)", "ready");
             }
 
             _config.Save();

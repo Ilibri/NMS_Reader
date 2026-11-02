@@ -73,24 +73,24 @@
                 </StackPanel>
 
                 <Border x:Name="StatusPill" DockPanel.Dock="Right" Background="#064e3b" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusText" Text="● РЕЖИМ ОЖИДАНИЯ (F3: ЗАЧИТАТЬ / ОСТАНОВИТЬ)" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Foreground="#34d399"/>
+                    <TextBlock x:Name="StatusText" Text="● РЕЖИМ ОЖИДАНИЯ (F3: ЗАЧИТАТЬ, F4: СТОП)" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Foreground="#34d399"/>
                 </Border>
             </DockPanel>
         </Border>
 
         <!-- 2. QUICK ACTIONS TOOLBAR -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
-            <Button x:Name="BtnStop" Content="⏯ Зачитать / Стоп (F3)" Width="200" Height="36" Margin="0,0,10,0"
+            <Button x:Name="BtnManualScan" Content="📖 Зачитать диалог (F3)" Width="200" Height="36" Margin="0,0,10,0"
                     Background="#0284c7" Foreground="White" FontWeight="Bold" FontFamily="Segoe UI" FontSize="12"
-                    BorderThickness="0" Cursor="Hand" Click="BtnStop_Click"/>
+                    BorderThickness="0" Cursor="Hand" Click="BtnManualScan_Click"/>
+
+            <Button x:Name="BtnStop" Content="⏹ Остановить речь (F4)" Width="190" Height="36" Margin="0,0,10,0"
+                    Background="#1f2937" Foreground="#f87171" FontWeight="Bold" FontFamily="Segoe UI" FontSize="12"
+                    BorderBrush="#991b1b" BorderThickness="1" Cursor="Hand" Click="BtnStop_Click"/>
 
             <Button x:Name="BtnTest" Content="🔊 Проверить голос" Width="170" Height="36" Margin="0,0,10,0"
-                    Background="#1f2937" Foreground="#f1f5f9" FontFamily="Segoe UI" FontSize="12"
-                    BorderBrush="#374151" BorderThickness="1" Cursor="Hand" Click="BtnTest_Click"/>
-
-            <Button x:Name="BtnManualScan" Content="🔍 Зачитать диалог (F3)" Width="190" Height="36" Margin="0,0,10,0"
-                    Background="#161b26" Foreground="#94a3b8" FontFamily="Segoe UI" FontSize="12"
-                    BorderBrush="#212838" BorderThickness="1" Cursor="Hand" Click="BtnManualScan_Click"/>
+                    Background="#161b26" Foreground="#f1f5f9" FontFamily="Segoe UI" FontSize="12"
+                    BorderBrush="#212838" BorderThickness="1" Cursor="Hand" Click="BtnTest_Click"/>
         </StackPanel>
 
         <!-- 3. MAIN CARDS (2x2 GRID) -->
@@ -430,10 +430,22 @@
                         <Border Background="#1e293b" CornerRadius="4" Padding="6,4" HorizontalAlignment="Left" Width="85">
                             <TextBlock Text="F3" FontWeight="Bold" Foreground="#38bdf8" FontFamily="Consolas" FontSize="13" HorizontalAlignment="Center"/>
                         </Border>
-                        <TextBlock Grid.Column="1" Text="Зачитать / Остановить (Один клик — читает, повторный — стоп)" Foreground="#f1f5f9" VerticalAlignment="Center" FontSize="12"/>
+                        <TextBlock Grid.Column="1" Text="Зачитать диалог (Всегда сканирует экран и начинает чтение)" Foreground="#f1f5f9" VerticalAlignment="Center" FontSize="12"/>
                     </Grid>
 
                     <!-- Key 2 -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="105"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Background="#1e293b" CornerRadius="4" Padding="6,4" HorizontalAlignment="Left" Width="85">
+                            <TextBlock Text="F4" FontWeight="Bold" Foreground="#f87171" FontFamily="Consolas" FontSize="13" HorizontalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="Остановить речь (Мгновенно прерывает озвучку и восстанавливает звук NMS)" Foreground="#f1f5f9" VerticalAlignment="Center" FontSize="12"/>
+                    </Grid>
+
+                    <!-- Key 3 -->
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="105"/>
@@ -446,7 +458,7 @@
                     </Grid>
 
                     <Border Background="#0d1117" BorderBrush="#212838" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,4,0,0">
-                        <TextBlock Text="✨ Просто нажмите F3 перед любым диалогом или монолитом — диктор озвучит текст. Нажмите F3 повторно, чтобы мгновенно прервать речь.&#x0a;Фоновый сканер в режиме сна: 0% нагрузки и никаких ложных озвучек при визоре F!" 
+                        <TextBlock Text="✨ Нажмите F3 перед любым диалогом или монолитом — диктор сразу зачитает текст экрана. Нажмите F4 для мгновенной остановки речи.&#x0a;Фоновый сканер в режиме сна: 0% нагрузки и никаких ложных озвучек при визоре F!" 
                                    Foreground="#94a3b8" FontSize="11" TextWrapping="Wrap"/>
                     </Border>
                 </StackPanel>
@@ -468,7 +480,7 @@
                     <TextBox x:Name="LoreTextBox" Grid.Row="1" Background="#0d1117" Foreground="#f1f5f9" 
                              BorderBrush="#212838" BorderThickness="1" FontFamily="Segoe UI" FontSize="12" 
                              TextWrapping="Wrap" AcceptsReturn="True" IsReadOnly="True" VerticalScrollBarVisibility="Auto" 
-                             Padding="10" Text="Готов к чтению.&#x0a;&#x0a;Нажмите F3 в No Man's Sky перед диалогом для зачитки (или повторно F3 для остановки).&#x0a;Фоновое сканирование в режиме сна — никаких фантомных озвучек в режиме сканирования или инвентаре."/>
+                             Padding="10" Text="Готов к чтению.&#x0a;&#x0a;Нажмите F3 в No Man's Sky перед диалогом для зачитки экрана.&#x0a;Нажмите F4 в любой момент для мгновенной остановки речи."/>
                 </Grid>
             </Border>
         </Grid>

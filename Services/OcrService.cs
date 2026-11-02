@@ -108,6 +108,30 @@ namespace NMS_Reader.Services
             return bmp;
         }
 
+        public Bitmap CaptureScreenArea(int xMinPct, int xMaxPct, int yMinPct, int yMaxPct)
+        {
+            int screenWidth = GetSystemMetrics(SM_CXSCREEN);
+            int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+
+            if (screenWidth <= 0) screenWidth = (int)System.Windows.SystemParameters.PrimaryScreenWidth;
+            if (screenHeight <= 0) screenHeight = (int)System.Windows.SystemParameters.PrimaryScreenHeight;
+
+            int x = (int)(screenWidth * (Math.Clamp(xMinPct, 0, 100) / 100.0));
+            int y = (int)(screenHeight * (Math.Clamp(yMinPct, 0, 100) / 100.0));
+            int w = (int)(screenWidth * ((Math.Clamp(xMaxPct, 0, 100) - Math.Clamp(xMinPct, 0, 100)) / 100.0));
+            int h = (int)(screenHeight * ((Math.Clamp(yMaxPct, 0, 100) - Math.Clamp(yMinPct, 0, 100)) / 100.0));
+
+            if (w <= 0) w = 100;
+            if (h <= 0) h = 100;
+
+            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+            }
+            return bmp;
+        }
+
         public async Task<List<DialogueSegment>> RecognizeDialogueSegmentsAsync(Bitmap bitmap, bool skipTitle = true, bool skipChoices = true)
         {
             var segments = new List<DialogueSegment>();
