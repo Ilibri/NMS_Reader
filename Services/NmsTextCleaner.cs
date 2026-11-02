@@ -172,11 +172,42 @@ namespace NMS_Reader.Services
             "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"
         };
 
+        private static readonly HashSet<string> CommonEnglishWords = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "the", "to", "and", "a", "in", "that", "is", "was", "for", "on", "are", "as", "with",
+            "at", "be", "this", "from", "i", "have", "or", "by", "not", "but", "what", "all",
+            "we", "when", "your", "can", "there", "an", "if", "my", "me", "you", "he", "she",
+            "it", "they", "traveler", "interloper", "friend", "korvax", "gek", "vykeen",
+            "atlas", "station", "ship", "lifeform", "entity", "speaks", "looks", "stares"
+        };
+
+        private static readonly Regex GlitchWordRegex = new(
+            @"^(?:k[tz]+z+t*|к[тз]+з+t*|kzzzt|кзззт|ktzzzt)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public static string FilterAlienGibberish(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return string.Empty;
 
             var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return string.Empty;
+
+            int cyrillicCount = text.Count(c => (c >= 'а' && c <= 'я') || (c >= 'А' && c <= 'Я') || c == 'ё' || c == 'Ё');
+            bool isRussianClient = cyrillicCount >= 3;
+
+            // Check if this is an English dialogue (no Cyrillic, but contains recognizable English words)
+            bool isEnglishDialogue = cyrillicCount == 0 && words.Any(w =>
+            {
+                string cleanWord = Regex.Replace(w, @"[^\p{L}]", "");
+                return CommonEnglishWords.Contains(cleanWord);
+            });
+
+            // If neither Russian nor recognizable English, it's untranslated alien procedural gibberish -> skip
+            if (!isRussianClient && !isEnglishDialogue)
+            {
+                return string.Empty;
+            }
+
             var resultWords = new List<string>();
 
             foreach (var w in words)
@@ -186,37 +217,37 @@ namespace NMS_Reader.Services
                 if (string.IsNullOrEmpty(core))
                     continue;
 
-                // Check if the word is pure Latin letters
-                bool isPureLatin = Regex.IsMatch(core, @"^[a-zA-Z]+$");
-                if (isPureLatin)
+                // Always preserve transmission static markers like kzzzt, кзззт
+                if (GlitchWordRegex.IsMatch(core))
                 {
-                    // If it is a Roman numeral (e.g. Mark II, Atlas IV), keep it
-                    if (RomanNumerals.Contains(core))
+                    resultWords.Add(w);
+                    continue;
+                }
+
+                // If Russian client: strip procedural Latin alien words, preserve Russian and Roman numerals
+                if (isRussianClient)
+                {
+                    bool isPureLatin = Regex.IsMatch(core, @"^[a-zA-Z]+$");
+                    if (isPureLatin)
                     {
-                        resultWords.Add(w);
+                        if (RomanNumerals.Contains(core))
+                        {
+                            resultWords.Add(w);
+                        }
+                        // otherwise untranslated alien word -> skip!
                     }
                     else
                     {
-                        // Untranslated procedural alien word -> skip!
-                        continue;
+                        resultWords.Add(w);
                     }
                 }
-                else
+                else // isEnglishDialogue: keep English words
                 {
-                    // Contains Cyrillic or digits -> keep!
                     resultWords.Add(w);
                 }
             }
 
             string result = string.Join(" ", resultWords).Trim();
-
-            // Check if any meaningful Cyrillic letters remain
-            int cyrillicCount = result.Count(c => (c >= 'а' && c <= 'я') || (c >= 'А' && c <= 'Я') || c == 'ё' || c == 'Ё');
-            if (cyrillicCount < 3)
-            {
-                return string.Empty; // Pure alien gibberish -> completely ignored
-            }
-
             return Regex.Replace(result, @"\s+", " ").Trim();
         }
     }

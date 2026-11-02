@@ -86,9 +86,9 @@ namespace NMS_Reader.Services
             {
                 var neuralVoices = new[]
                 {
-                    ("irina",  "Ирина",   "Чистый выразительный женский голос", "ru_RU-irina-medium.onnx"),
-                    ("ruslan", "Руслан",  "Студийный мужской баритон", "ru_RU-ruslan-medium.onnx"),
-                    ("dmitri", "Дмитрий", "Спокойный дикторский голос", "ru_RU-dmitri-medium.onnx")
+                    ("irina",  "Ирина",   "Чистый выразительный женский голос (RU)", "ru_RU-irina-medium.onnx"),
+                    ("ruslan", "Руслан",  "Студийный мужской баритон (RU)", "ru_RU-ruslan-medium.onnx"),
+                    ("dmitri", "Дмитрий", "Спокойный дикторский голос (RU)", "ru_RU-dmitri-medium.onnx")
                 };
 
                 foreach (var (id, name, desc, file) in neuralVoices)
@@ -108,18 +108,43 @@ namespace NMS_Reader.Services
                         });
                     }
                 }
+
+                // Dynamically scan for any other .onnx models (e.g. English voices or custom Piper models)
+                try
+                {
+                    foreach (var onnxFile in Directory.GetFiles(voicesDir, "*.onnx"))
+                    {
+                        string fname = Path.GetFileName(onnxFile);
+                        if (fname.StartsWith("ru_RU-", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string id = Path.GetFileNameWithoutExtension(fname);
+                        string cfgPath = onnxFile + ".json";
+                        Voices.Add(new VoiceItem
+                        {
+                            Id = id,
+                            DisplayName = $"Piper: {id}",
+                            Description = "Нейросетевой голос Piper",
+                            IsNeural = true,
+                            ModelPath = onnxFile,
+                            ConfigPath = File.Exists(cfgPath) ? cfgPath : null
+                        });
+                    }
+                }
+                catch { }
             }
 
-            // 2. Add System Windows Voices (Fallback)
+            // 2. Add System Windows Voices (Both RU and EN)
             foreach (var v in SpeechSynthesizer.AllVoices)
             {
-                if (v.Language.StartsWith("ru", StringComparison.OrdinalIgnoreCase))
+                bool isRu = v.Language.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
+                bool isEn = v.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+                if (isRu || isEn)
                 {
                     Voices.Add(new VoiceItem
                     {
                         Id = $"winrt:{v.Id}",
-                        DisplayName = v.DisplayName,
-                        Description = "Стандартный системный синтез Windows",
+                        DisplayName = $"{v.DisplayName} ({(isRu ? "RU" : "EN")})",
+                        Description = isRu ? "Системный синтез Windows (RU)" : "Windows System Voice (EN)",
                         IsNeural = false,
                         WinRtVoice = v
                     });
@@ -193,6 +218,35 @@ namespace NMS_Reader.Services
             }
         }
 
+        public VoiceItem? GetVoiceForText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return CurrentVoice;
+
+            int latin = 0, cyrillic = 0;
+            foreach (char c in text)
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) latin++;
+                else if ((c >= '\u0400' && c <= '\u04FF') || c == 'ё' || c == 'Ё') cyrillic++;
+            }
+
+            // Pure English dialogue (0 cyrillic and at least 4 latin letters)
+            bool isEnglish = cyrillic == 0 && latin >= 4;
+            if (isEnglish)
+            {
+                // 1. Prefer English Neural Piper voice if downloaded/available in Voices/
+                var enPiper = Voices.FirstOrDefault(v => v.IsNeural &&
+                    (v.Id.StartsWith("en", StringComparison.OrdinalIgnoreCase) ||
+                     (v.ModelPath != null && Path.GetFileName(v.ModelPath).StartsWith("en", StringComparison.OrdinalIgnoreCase))));
+                if (enPiper != null) return enPiper;
+
+                // 2. Fallback to English Windows WinRT voice (David, Zira, Mark, etc.)
+                var enWinRt = Voices.FirstOrDefault(v => v.WinRtVoice != null && v.WinRtVoice.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase));
+                if (enWinRt != null) return enWinRt;
+            }
+
+            return CurrentVoice;
+        }
+
         public async Task SpeakAsync(string text, double rate, AudioEffectsConfig effects, Action? onComplete = null, double noiseScale = 0.67, double sentenceSilence = 0.25)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
@@ -208,13 +262,15 @@ namespace NMS_Reader.Services
 
             try
             {
-                if (CurrentVoice != null && CurrentVoice.IsNeural && !string.IsNullOrEmpty(CurrentVoice.ModelPath))
+                var activeVoice = GetVoiceForText(text) ?? CurrentVoice;
+
+                if (activeVoice != null && activeVoice.IsNeural && !string.IsNullOrEmpty(activeVoice.ModelPath))
                 {
-                    await SpeakNeuralPiperAsync(text, rate, effects, onComplete, noiseScale, sentenceSilence, token);
+                    await SpeakNeuralPiperAsync(text, activeVoice, rate, effects, onComplete, noiseScale, sentenceSilence, token);
                 }
                 else
                 {
-                    await SpeakWinRtAsync(text, rate, effects, onComplete, token);
+                    await SpeakWinRtAsync(text, activeVoice, rate, effects, onComplete, token);
                 }
             }
             catch (OperationCanceledException)
@@ -236,7 +292,7 @@ namespace NMS_Reader.Services
             return SpeakAsync(text, rate, new AudioEffectsConfig(), onComplete);
         }
 
-        private async Task SpeakNeuralPiperAsync(string text, double rate, AudioEffectsConfig effects, Action? onComplete, double noiseScale, double sentenceSilence, CancellationToken token)
+        private async Task SpeakNeuralPiperAsync(string text, VoiceItem voice, double rate, AudioEffectsConfig effects, Action? onComplete, double noiseScale, double sentenceSilence, CancellationToken token)
         {
             if (token.IsCancellationRequested || !IsSpeaking) return;
 
@@ -250,12 +306,12 @@ namespace NMS_Reader.Services
             if (sentences.Count == 1)
             {
                 var sw = Stopwatch.StartNew();
-                byte[]? wavBytes = await Task.Run(() => SynthesizeWithPiper(sentences[0], rate, noiseScale, sentenceSilence, token), token);
+                byte[]? wavBytes = await Task.Run(() => SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token), token);
                 if (token.IsCancellationRequested || !IsSpeaking || wavBytes == null || wavBytes.Length <= 44)
                 {
                     if (wavBytes == null || wavBytes.Length <= 44)
                     {
-                        await SpeakWinRtAsync(text, rate, effects, onComplete, token);
+                        await SpeakWinRtAsync(text, voice, rate, effects, onComplete, token);
                     }
                     return;
                 }
@@ -281,7 +337,7 @@ namespace NMS_Reader.Services
 
             Task<byte[]?> nextTask = Task.Run(() =>
             {
-                byte[]? raw = SynthesizeWithPiper(sentences[0], rate, noiseScale, sentenceSilence, token);
+                byte[]? raw = SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token);
                 if (raw != null && raw.Length > 44)
                 {
                     return AudioDspService.ProcessWav(raw, effects);
@@ -307,7 +363,7 @@ namespace NMS_Reader.Services
                 {
                     nextTask = Task.Run(() =>
                     {
-                        byte[]? raw = SynthesizeWithPiper(sentences[nextIndex], rate, noiseScale, sentenceSilence, token);
+                        byte[]? raw = SynthesizeSentenceWithGlitch(sentences[nextIndex], voice, rate, noiseScale, sentenceSilence, token);
                         if (raw != null && raw.Length > 44)
                         {
                             return AudioDspService.ProcessWav(raw, effects);
@@ -331,6 +387,42 @@ namespace NMS_Reader.Services
             {
                 onComplete?.Invoke();
             }
+        }
+
+        private byte[]? SynthesizeSentenceWithGlitch(string sentence, VoiceItem voice, double rate, double noiseScale, double sentenceSilence, CancellationToken token)
+        {
+            var segments = AudioGlitchService.SegmentText(sentence);
+            if (segments.Count == 0) return null;
+
+            // Fast path: standard speech with no glitch markers
+            if (segments.Count == 1 && !segments[0].IsGlitch)
+            {
+                return SynthesizeWithPiper(segments[0].Text, voice, rate, noiseScale, sentenceSilence, token);
+            }
+
+            var wavParts = new List<byte[]>();
+            foreach (var seg in segments)
+            {
+                if (token.IsCancellationRequested || !IsSpeaking) return null;
+
+                if (seg.IsGlitch)
+                {
+                    wavParts.Add(AudioGlitchService.GetGlitchWav());
+                }
+                else if (!string.IsNullOrWhiteSpace(seg.Text))
+                {
+                    byte[]? speechWav = SynthesizeWithPiper(seg.Text, voice, rate, noiseScale, sentenceSilence, token);
+                    if (speechWav != null && speechWav.Length > 44)
+                    {
+                        wavParts.Add(speechWav);
+                    }
+                }
+            }
+
+            if (wavParts.Count == 0) return null;
+            if (wavParts.Count == 1) return wavParts[0];
+
+            return AudioGlitchService.SpliceWavs(wavParts, 22050);
         }
 
         private async Task PlayWavAsync(byte[] wavBytes, CancellationToken token)
@@ -396,18 +488,19 @@ namespace NMS_Reader.Services
             return result;
         }
 
-        private byte[]? SynthesizeWithPiper(string text, double rate, double noiseScale = 0.67, double sentenceSilence = 0.25, CancellationToken token = default)
+        private byte[]? SynthesizeWithPiper(string text, VoiceItem? voice, double rate, double noiseScale = 0.67, double sentenceSilence = 0.25, CancellationToken token = default)
         {
-            if (token.IsCancellationRequested || !IsSpeaking || CurrentVoice?.ModelPath == null) return null;
+            var targetVoice = voice ?? CurrentVoice;
+            if (token.IsCancellationRequested || !IsSpeaking || targetVoice?.ModelPath == null) return null;
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string piperExe = Path.Combine(baseDir, "piper", "piper.exe");
             if (!File.Exists(piperExe)) return null;
 
             string safePiper = ToSafePath(piperExe);
-            string safeModel = ToSafePath(CurrentVoice.ModelPath);
-            string safeConfig = !string.IsNullOrEmpty(CurrentVoice.ConfigPath)
-                ? ToSafePath(CurrentVoice.ConfigPath)
+            string safeModel = ToSafePath(targetVoice.ModelPath);
+            string safeConfig = !string.IsNullOrEmpty(targetVoice.ConfigPath)
+                ? ToSafePath(targetVoice.ConfigPath)
                 : $"{safeModel}.json";
 
             double effectiveRate = Math.Clamp(rate, 0.6, 2.0);
@@ -477,24 +570,64 @@ namespace NMS_Reader.Services
             return null;
         }
 
-        private async Task SpeakWinRtAsync(string text, double rate, AudioEffectsConfig effects, Action? onComplete, CancellationToken token = default)
+        private async Task SpeakWinRtAsync(string text, VoiceItem? voice, double rate, AudioEffectsConfig effects, Action? onComplete, CancellationToken token = default)
         {
             if (token.IsCancellationRequested || !IsSpeaking) return;
 
-            _winRtSynth.Options.SpeakingRate = Math.Clamp(rate, 0.5, 3.0);
-            var stream = await _winRtSynth.SynthesizeTextToStreamAsync(text);
-            if (token.IsCancellationRequested || !IsSpeaking) return;
-
-            byte[] wavBytes;
-            using (var netStream = stream.AsStreamForRead())
-            using (var ms = new MemoryStream())
+            var synthVoice = voice?.WinRtVoice ?? CurrentVoice?.WinRtVoice;
+            if (synthVoice != null)
             {
-                await netStream.CopyToAsync(ms, token);
-                wavBytes = ms.ToArray();
+                _winRtSynth.Voice = synthVoice;
             }
-            if (token.IsCancellationRequested || !IsSpeaking) return;
 
-            byte[] processedWav = await Task.Run(() => AudioDspService.ProcessWav(wavBytes, effects), token);
+            var segments = AudioGlitchService.SegmentText(text);
+            byte[]? mergedWav;
+
+            if (segments.Count <= 1 && (segments.Count == 0 || !segments[0].IsGlitch))
+            {
+                _winRtSynth.Options.SpeakingRate = Math.Clamp(rate, 0.5, 3.0);
+                var stream = await _winRtSynth.SynthesizeTextToStreamAsync(text);
+                if (token.IsCancellationRequested || !IsSpeaking) return;
+
+                using var netStream = stream.AsStreamForRead();
+                using var ms = new MemoryStream();
+                await netStream.CopyToAsync(ms, token);
+                mergedWav = ms.ToArray();
+            }
+            else
+            {
+                var wavParts = new List<byte[]>();
+                _winRtSynth.Options.SpeakingRate = Math.Clamp(rate, 0.5, 3.0);
+
+                foreach (var seg in segments)
+                {
+                    if (token.IsCancellationRequested || !IsSpeaking) return;
+
+                    if (seg.IsGlitch)
+                    {
+                        wavParts.Add(AudioGlitchService.GetGlitchWav());
+                    }
+                    else if (!string.IsNullOrWhiteSpace(seg.Text))
+                    {
+                        var stream = await _winRtSynth.SynthesizeTextToStreamAsync(seg.Text);
+                        if (token.IsCancellationRequested || !IsSpeaking) return;
+
+                        using var netStream = stream.AsStreamForRead();
+                        using var ms = new MemoryStream();
+                        await netStream.CopyToAsync(ms, token);
+                        if (ms.Length > 44)
+                        {
+                            wavParts.Add(ms.ToArray());
+                        }
+                    }
+                }
+
+                mergedWav = wavParts.Count > 0 ? AudioGlitchService.SpliceWavs(wavParts, 22050) : null;
+            }
+
+            if (token.IsCancellationRequested || !IsSpeaking || mergedWav == null || mergedWav.Length <= 44) return;
+
+            byte[] processedWav = await Task.Run(() => AudioDspService.ProcessWav(mergedWav, effects), token);
             if (token.IsCancellationRequested || !IsSpeaking) return;
 
             lock (_lock)

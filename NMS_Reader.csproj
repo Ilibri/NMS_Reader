@@ -19,6 +19,9 @@
     <None Update="Data\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="Samples\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Update="Voices\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
