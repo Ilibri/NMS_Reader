@@ -306,7 +306,7 @@ namespace NMS_Reader.Services
             if (sentences.Count == 1)
             {
                 var sw = Stopwatch.StartNew();
-                byte[]? wavBytes = await Task.Run(() => SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token), token);
+                byte[]? wavBytes = await SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token);
                 if (token.IsCancellationRequested || !IsSpeaking || wavBytes == null || wavBytes.Length <= 44)
                 {
                     if (wavBytes == null || wavBytes.Length <= 44)
@@ -335,9 +335,9 @@ namespace NMS_Reader.Services
             var totalSw = Stopwatch.StartNew();
             Debug.WriteLine($"[TTS Streaming] Pipeline started: {sentences.Count} sentences");
 
-            Task<byte[]?> nextTask = Task.Run(() =>
+            Task<byte[]?> nextTask = Task.Run(async () =>
             {
-                byte[]? raw = SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token);
+                byte[]? raw = await SynthesizeSentenceWithGlitch(sentences[0], voice, rate, noiseScale, sentenceSilence, token);
                 if (raw != null && raw.Length > 44)
                 {
                     return AudioDspService.ProcessWav(raw, effects);
@@ -361,9 +361,9 @@ namespace NMS_Reader.Services
                 int nextIndex = i + 1;
                 if (nextIndex < sentences.Count)
                 {
-                    nextTask = Task.Run(() =>
+                    nextTask = Task.Run(async () =>
                     {
-                        byte[]? raw = SynthesizeSentenceWithGlitch(sentences[nextIndex], voice, rate, noiseScale, sentenceSilence, token);
+                        byte[]? raw = await SynthesizeSentenceWithGlitch(sentences[nextIndex], voice, rate, noiseScale, sentenceSilence, token);
                         if (raw != null && raw.Length > 44)
                         {
                             return AudioDspService.ProcessWav(raw, effects);
@@ -389,7 +389,7 @@ namespace NMS_Reader.Services
             }
         }
 
-        private byte[]? SynthesizeSentenceWithGlitch(string sentence, VoiceItem voice, double rate, double noiseScale, double sentenceSilence, CancellationToken token)
+        private async Task<byte[]?> SynthesizeSentenceWithGlitch(string sentence, VoiceItem voice, double rate, double noiseScale, double sentenceSilence, CancellationToken token)
         {
             var segments = AudioGlitchService.SegmentText(sentence);
             if (segments.Count == 0) return null;
@@ -397,7 +397,7 @@ namespace NMS_Reader.Services
             // Fast path: standard speech with no glitch markers
             if (segments.Count == 1 && !segments[0].IsGlitch)
             {
-                return SynthesizeWithPiper(segments[0].Text, voice, rate, noiseScale, sentenceSilence, token);
+                return await SynthesizeWithPiper(segments[0].Text, voice, rate, noiseScale, sentenceSilence, token);
             }
 
             var wavParts = new List<byte[]>();
@@ -411,7 +411,7 @@ namespace NMS_Reader.Services
                 }
                 else if (!string.IsNullOrWhiteSpace(seg.Text))
                 {
-                    byte[]? speechWav = SynthesizeWithPiper(seg.Text, voice, rate, noiseScale, sentenceSilence, token);
+                    byte[]? speechWav = await SynthesizeWithPiper(seg.Text, voice, rate, noiseScale, sentenceSilence, token);
                     if (speechWav != null && speechWav.Length > 44)
                     {
                         wavParts.Add(speechWav);
@@ -488,9 +488,33 @@ namespace NMS_Reader.Services
             return result;
         }
 
-        private byte[]? SynthesizeWithPiper(string text, VoiceItem? voice, double rate, double noiseScale = 0.67, double sentenceSilence = 0.25, CancellationToken token = default)
+        private async Task<byte[]?> SynthesizeWithPiper(string text, VoiceItem? voice, double rate, double noiseScale = 0.67, double sentenceSilence = 0.25, CancellationToken token = default)
         {
             var targetVoice = voice ?? CurrentVoice;
+            if (token.IsCancellationRequested || !IsSpeaking || targetVoice?.ModelPath == null) return null;
+
+            // 1. Try blazing fast resident daemon worker first (~50-80 ms)
+            try
+            {
+                byte[]? daemonWav = await PiperDaemonService.SynthesizeAsync(text, targetVoice.ModelPath, targetVoice.ConfigPath, rate, noiseScale, sentenceSilence, token);
+                if (daemonWav != null && daemonWav.Length > 44)
+                {
+                    return daemonWav;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SpeechService] Resident daemon unavailable, using fallback: {ex.Message}");
+            }
+
+            if (token.IsCancellationRequested || !IsSpeaking) return null;
+
+            // 2. Reliable one-shot fallback if resident daemon is restarting
+            return await Task.Run(() => SynthesizeOneShot(text, targetVoice, rate, noiseScale, sentenceSilence, token), token);
+        }
+
+        private byte[]? SynthesizeOneShot(string text, VoiceItem? targetVoice, double rate, double noiseScale, double sentenceSilence, CancellationToken token)
+        {
             if (token.IsCancellationRequested || !IsSpeaking || targetVoice?.ModelPath == null) return null;
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -501,7 +525,10 @@ namespace NMS_Reader.Services
             string safeModel = ToSafePath(targetVoice.ModelPath);
             string safeConfig = !string.IsNullOrEmpty(targetVoice.ConfigPath)
                 ? ToSafePath(targetVoice.ConfigPath)
-                : $"{safeModel}.json";
+                : ToSafePath($"{targetVoice.ModelPath}.json");
+
+            string espeakDir = Path.Combine(baseDir, "piper", "espeak-ng-data");
+            string safeEspeak = Directory.Exists(espeakDir) ? ToSafePath(espeakDir) : string.Empty;
 
             double effectiveRate = Math.Clamp(rate, 0.6, 2.0);
             double lengthScale = 1.0 / effectiveRate;
@@ -511,10 +538,21 @@ namespace NMS_Reader.Services
             // Use a temp file — avoids Windows text-mode stdout corruption of binary WAV bytes
             string tempWav = Path.Combine(Path.GetTempPath(), $"nms_reader_{Guid.NewGuid():N}.wav");
 
+            var sbArgs = new StringBuilder();
+            sbArgs.Append($"-m \"{safeModel}\" -c \"{safeConfig}\" ");
+            if (!string.IsNullOrEmpty(safeEspeak))
+            {
+                sbArgs.Append($"--espeak_data \"{safeEspeak}\" ");
+            }
+            sbArgs.Append($"--length_scale {lengthScale.ToString(CultureInfo.InvariantCulture)} ");
+            sbArgs.Append($"--noise_scale {ns} ");
+            sbArgs.Append($"--sentence_silence {ss} ");
+            sbArgs.Append($"-f \"{tempWav}\"");
+
             var psi = new ProcessStartInfo
             {
                 FileName = safePiper,
-                Arguments = $"-m \"{safeModel}\" -c \"{safeConfig}\" --length_scale {lengthScale.ToString(CultureInfo.InvariantCulture)} --noise_scale {ns} --sentence_silence {ss} -f \"{tempWav}\"",
+                Arguments = sbArgs.ToString(),
                 WorkingDirectory = Path.GetDirectoryName(safePiper),
                 RedirectStandardInput = true,
                 RedirectStandardError = true,
@@ -662,6 +700,7 @@ namespace NMS_Reader.Services
         public void Dispose()
         {
             Stop();
+            PiperDaemonService.StopDaemon();
             _winRtSynth.Dispose();
         }
     }
