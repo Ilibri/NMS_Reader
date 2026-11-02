@@ -6,6 +6,7 @@ namespace NMS_Reader.Services
     public class AudioEffectsConfig
     {
         public double PitchShift { get; set; } = 1.0;   // 0.70 (low) to 1.40 (high)
+        public double FormantShift { get; set; } = 1.0; // 0.75 (massive deep tract) to 1.30 (compact tract)
         public double BassGainDb { get; set; } = 0.0;   // -6 dB to +10 dB
         public double TrebleGainDb { get; set; } = 0.0; // -6 dB to +10 dB
         public double ReverbWet { get; set; } = 0.0;    // 0.0 (dry) to 0.60 (wet space)
@@ -13,11 +14,34 @@ namespace NMS_Reader.Services
         public double ExosuitMix { get; set; } = 0.0;   // 0.0 (dry) to 1.0 (helmet radio intercom mix)
         public bool CyberEffect { get; set; } = false;  // metallic ring modulation (Korvax)
         public bool ExosuitRadio { get; set; } = false; // helmet radio bandpass filter
+        public bool IntercomClicks { get; set; } = false;// mic on / squelch off radio clicks
+        public bool ProceduralNpcVariance { get; set; } = true; // procedural seed modulation per NPC
         public bool GekThroat { get; set; } = false;    // frog/toad throat resonance & flutter (Gek)
         public bool MonolithChorus { get; set; } = false;// telepathic detuned entity chorus (S.T.A.L.K.E.R. Monolith)
         public bool WarmDrive { get; set; } = false;    // warm harmonic saturation (Vy'keen/Suit)
         public bool StudioCompressor { get; set; } = true; // speech clarity & density
         public string CharacterMode { get; set; } = "wanderer";
+
+        public void ApplySeedModulation(string seedText)
+        {
+            if (!ProceduralNpcVariance || string.IsNullOrWhiteSpace(seedText)) return;
+
+            // Fast deterministic FNV-1a hash
+            uint hash = 2166136261;
+            for (int i = 0; i < seedText.Length; i++)
+            {
+                hash ^= seedText[i];
+                hash *= 16777619;
+            }
+
+            double normPitch = ((hash & 0xFF) / 127.5) - 1.0;
+            double normFormant = (((hash >> 8) & 0xFF) / 127.5) - 1.0;
+            double normTreble = (((hash >> 16) & 0xFF) / 127.5) - 1.0;
+
+            PitchShift *= (1.0 + normPitch * 0.035);
+            FormantShift *= (1.0 + normFormant * 0.04);
+            TrebleGainDb += normTreble * 1.2;
+        }
 
         public void ApplyPreset(string presetName)
         {
@@ -28,6 +52,8 @@ namespace NMS_Reader.Services
             MonolithChorus = false;
             WarmDrive = false;
             EchoWet = 0.0;
+            FormantShift = 1.0;
+            IntercomClicks = false;
 
             switch (presetName?.ToLowerInvariant())
             {
@@ -38,10 +64,12 @@ namespace NMS_Reader.Services
                 case "женский голос шлема":
                     CharacterMode = "wanderer";
                     PitchShift = 1.00;
+                    FormantShift = 1.05;
                     BassGainDb = 2.0;
                     TrebleGainDb = 2.0;
                     WarmDrive = true;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     ExosuitMix = 0.40;
                     ReverbWet = 0.0;
                     EchoWet = 0.0;
@@ -54,6 +82,7 @@ namespace NMS_Reader.Services
                 case "мужской голос шлема":
                     CharacterMode = "wanderer";
                     PitchShift = 1.00;
+                    FormantShift = 0.95;
                     BassGainDb = 3.0;
                     TrebleGainDb = 2.0;
                     ExosuitRadio = false;
@@ -67,6 +96,7 @@ namespace NMS_Reader.Services
                 case "хацунэ мику":
                     CharacterMode = "suit_miku";
                     PitchShift = 1.00;
+                    FormantShift = 1.10;
                     BassGainDb = 1.0;
                     TrebleGainDb = 1.5;
                     WarmDrive = false;
@@ -81,6 +111,7 @@ namespace NMS_Reader.Services
                 case "касане тето":
                     CharacterMode = "suit_teto";
                     PitchShift = 1.00;
+                    FormantShift = 1.12;
                     BassGainDb = 1.0;
                     TrebleGainDb = 2.0;
                     WarmDrive = false;
@@ -95,6 +126,7 @@ namespace NMS_Reader.Services
                 case "торговец гек":
                     CharacterMode = "wanderer";
                     PitchShift = 1.15;
+                    FormantShift = 1.18;
                     BassGainDb = -1.0;
                     TrebleGainDb = -1.0;
                     GekThroat = true;
@@ -108,10 +140,12 @@ namespace NMS_Reader.Services
                 case "воин вай'кин":
                     CharacterMode = "vykeen";
                     PitchShift = 0.80;
+                    FormantShift = 0.82;
                     BassGainDb = 10.0;
                     TrebleGainDb = 7.0; // Sharp bite & attack on consonants!
                     ExosuitMix = 0.05;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     WarmDrive = false;
                     ReverbWet = 0.05;
                     EchoWet = 0.0;
@@ -121,6 +155,7 @@ namespace NMS_Reader.Services
                 case "корвакс":
                     CharacterMode = "wanderer";
                     PitchShift = 1.05;
+                    FormantShift = 1.04;
                     BassGainDb = -2.0;
                     TrebleGainDb = 4.0;
                     CyberEffect = true;
@@ -134,6 +169,7 @@ namespace NMS_Reader.Services
                 case "монолит атласа":
                     CharacterMode = "wanderer";
                     PitchShift = 0.74;
+                    FormantShift = 0.75;
                     BassGainDb = 2.0;
                     TrebleGainDb = 10.0;
                     CyberEffect = true;
@@ -146,10 +182,12 @@ namespace NMS_Reader.Services
                 case "странница артемида":
                     CharacterMode = "artemis";
                     PitchShift = 1.06;
+                    FormantShift = 1.02;
                     BassGainDb = 5.0;
                     TrebleGainDb = 6.0;
                     ExosuitMix = 0.30;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     CyberEffect = true;
                     WarmDrive = true;
                     ReverbWet = 0.30;
@@ -161,10 +199,12 @@ namespace NMS_Reader.Services
                 case "странник аполлон":
                     CharacterMode = "apollo";
                     PitchShift = 0.92;
+                    FormantShift = 0.90;
                     BassGainDb = 5.0;
                     TrebleGainDb = 4.0;
                     ExosuitMix = 0.30;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     CyberEffect = true;
                     WarmDrive = true;
                     ReverbWet = 0.08;
@@ -179,6 +219,7 @@ namespace NMS_Reader.Services
                 case "ничто":
                     CharacterMode = "null";
                     PitchShift = 0.78;
+                    FormantShift = 0.78;
                     BassGainDb = 7.0;
                     TrebleGainDb = 3.0;
                     MonolithChorus = true;
@@ -195,12 +236,14 @@ namespace NMS_Reader.Services
                 case "жрец-отступник":
                     CharacterMode = "nada";
                     PitchShift = 0.94;
+                    FormantShift = 1.02;
                     BassGainDb = 3.0;
                     TrebleGainDb = 4.0;
                     CyberEffect = true;
                     WarmDrive = true;
                     ExosuitMix = 0.20;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     ReverbWet = 0.16;
                     EchoWet = 0.0;
                     break;
@@ -211,6 +254,7 @@ namespace NMS_Reader.Services
                 case "друг поло":
                     CharacterMode = "polo";
                     PitchShift = 1.22;
+                    FormantShift = 1.15;
                     BassGainDb = -1.0;
                     TrebleGainDb = 3.0;
                     GekThroat = true;
@@ -227,11 +271,13 @@ namespace NMS_Reader.Services
                 default:
                     CharacterMode = "wanderer";
                     PitchShift = 1.0;
+                    FormantShift = 1.00;
                     BassGainDb = 0.0;
                     TrebleGainDb = 0.0;
                     ReverbWet = 0.15;
                     ExosuitMix = 0.20;
                     ExosuitRadio = true;
+                    IntercomClicks = true;
                     EchoWet = 0.0;
                     break;
             }
@@ -325,6 +371,12 @@ namespace NMS_Reader.Services
                 ApplyHighShelf(samples, sampleRate, 3800.0, config.TrebleGainDb);
             }
 
+            // 5.5 Anatomical Vocal Tract / Formant Shift
+            if (Math.Abs(config.FormantShift - 1.0) > 0.02)
+            {
+                ApplyFormantScaling(samples, sampleRate, config.FormantShift);
+            }
+
             // 6. Exosuit Radio Intercom Bandpass (smooth blend 0.0 - 1.0)
             double suitMix = config.ExosuitMix;
 
@@ -374,7 +426,13 @@ namespace NMS_Reader.Services
                 ApplyReverb(samples, sampleRate, (float)Math.Clamp(config.ReverbWet, 0.0, 0.75));
             }
 
-            // 11. Normalize & Soft-clip
+            // 11.5 Intercom Radio Clicks (Mic On & Squelch Tail Off)
+            if (config.ExosuitRadio && config.IntercomClicks)
+            {
+                samples = ApplyIntercomClicks(samples, sampleRate);
+            }
+
+            // 12. Normalize & Soft-clip
             float maxPeak = 0.0f;
             for (int i = 0; i < samples.Length; i++)
             {
@@ -623,6 +681,72 @@ namespace NMS_Reader.Services
 
                 samples[i] = input * dry + apOut1 * wet;
             }
+        }
+
+        private static void ApplyFormantScaling(float[] samples, int sRate, double formantRatio)
+        {
+            if (formantRatio < 0.98)
+            {
+                // Deeper, bulkier vocal tract (Vy'keen, Monolith, Apollo):
+                // 1. Boost low-mid chest resonance
+                double f1 = Math.Clamp(340.0 * formantRatio, 180.0, 500.0);
+                ApplyPeaking(samples, sRate, f1, 4.5, 1.8);
+
+                // 2. Secondary pharyngeal formant
+                double f2 = Math.Clamp(1250.0 * formantRatio, 800.0, 1600.0);
+                ApplyPeaking(samples, sRate, f2, 2.5, 2.0);
+
+                // 3. Attenuate high nasal glare
+                ApplyHighShelf(samples, sRate, 3600.0, -3.0);
+            }
+            else if (formantRatio > 1.02)
+            {
+                // Compact, smaller vocal tract (Gek, Polo):
+                // 1. Attenuate chest bass
+                ApplyLowShelf(samples, sRate, 220.0, -4.0);
+
+                // 2. Boost high vocal tract / oral resonance
+                double fUpper = Math.Clamp(1850.0 * formantRatio, 1500.0, 3200.0);
+                ApplyPeaking(samples, sRate, fUpper, 4.0, 2.2);
+
+                // 3. Bright nasal/head formant
+                double fHead = Math.Clamp(2900.0 * formantRatio, 2400.0, 4200.0);
+                ApplyPeaking(samples, sRate, fHead, 3.0, 2.5);
+            }
+        }
+
+        private static float[] ApplyIntercomClicks(float[] samples, int sampleRate)
+        {
+            int clickLen = (int)(sampleRate * 0.022); // 22ms onset click
+            int tailLen = (int)(sampleRate * 0.032);  // 32ms squelch tail
+
+            float[] result = new float[clickLen + samples.Length + tailLen];
+
+            // 1. Onset mic click (resonant 1100 Hz pop with exponential decay)
+            for (int i = 0; i < clickLen; i++)
+            {
+                double t = (double)i / sampleRate;
+                double pop = Math.Sin(2.0 * Math.PI * 1100.0 * t) * Math.Exp(-t * 260.0);
+                result[i] = (float)(pop * 0.45);
+            }
+
+            // 2. Speech body
+            Array.Copy(samples, 0, result, clickLen, samples.Length);
+
+            // 3. Offset squelch tail (noise burst with sharp cutoff)
+            var rnd = new Random(1337);
+            int tailStart = clickLen + samples.Length;
+            for (int i = 0; i < tailLen; i++)
+            {
+                double progress = (double)i / tailLen;
+                double env = Math.Exp(-progress * 6.0);
+                if (progress > 0.85) env *= (1.0 - (progress - 0.85) / 0.15); // sharp radio gate cutoff
+
+                double noise = (rnd.NextDouble() * 2.0 - 1.0) * env * 0.28;
+                result[tailStart + i] = (float)noise;
+            }
+
+            return result;
         }
     }
 }

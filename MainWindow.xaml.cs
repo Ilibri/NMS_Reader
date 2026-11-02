@@ -196,10 +196,13 @@ namespace NMS_Reader
 
                         string spokenText = CharacterStylizer.Stylize(seg.Text, _config.CharacterMode);
 
+                        var activeEffects = _config.GetAudioEffectsConfig();
+                        activeEffects.ApplySeedModulation(seg.Text);
+
                         var tcs = new TaskCompletionSource<bool>();
                         using (token.Register(() => tcs.TrySetCanceled()))
                         {
-                            await _speechService.SpeakAsync(spokenText, _config.SpeakingRate, _config.GetAudioEffectsConfig(), () =>
+                            await _speechService.SpeakAsync(spokenText, _config.SpeakingRate, activeEffects, () =>
                             {
                                 tcs.TrySetResult(true);
                             }, _config.NoiseScale, _config.SentenceSilence);
@@ -513,10 +516,13 @@ namespace NMS_Reader
 
                     string spokenText = CharacterStylizer.Stylize(seg.Text, _config.CharacterMode);
 
+                    var activeEffects = _config.GetAudioEffectsConfig();
+                    activeEffects.ApplySeedModulation(seg.Text);
+
                     var tcs = new TaskCompletionSource<bool>();
                     using (token.Register(() => tcs.TrySetCanceled()))
                     {
-                        await _speechService.SpeakAsync(spokenText, _config.SpeakingRate, _config.GetAudioEffectsConfig(), () =>
+                        await _speechService.SpeakAsync(spokenText, _config.SpeakingRate, activeEffects, () =>
                         {
                             tcs.TrySetResult(true);
                         }, _config.NoiseScale, _config.SentenceSilence);

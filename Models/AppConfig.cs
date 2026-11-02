@@ -21,6 +21,7 @@ namespace NMS_Reader.Models
 
         // Audio DSP Effects
         public double PitchShift { get; set; } = 1.0;
+        public double FormantShift { get; set; } = 1.0; // Vocal tract scaling (0.75 - 1.30)
         public double BassGainDb { get; set; } = 0.0;
         public double TrebleGainDb { get; set; } = 0.0;
         public double ReverbWet { get; set; } = 0.0;
@@ -28,6 +29,8 @@ namespace NMS_Reader.Models
         public double ExosuitMix { get; set; } = 0.0; // 0.0 to 1.0 (smooth blend of helmet intercom)
         public bool CyberEffect { get; set; } = false;
         public bool ExosuitRadio { get; set; } = false;
+        public bool IntercomClicks { get; set; } = true; // Radio onset click & squelch tail
+        public bool ProceduralNpcVariance { get; set; } = true; // Deterministic vocal seed per NPC
         public bool GekThroat { get; set; } = false;
         public bool MonolithChorus { get; set; } = false;
         public bool WarmDrive { get; set; } = false;
@@ -59,12 +62,15 @@ namespace NMS_Reader.Models
         public AudioEffectsConfig GetAudioEffectsConfig() => new()
         {
             PitchShift = PitchShift,
+            FormantShift = FormantShift,
             BassGainDb = BassGainDb,
             TrebleGainDb = TrebleGainDb,
             ReverbWet = ReverbWet,
             EchoWet = EchoWet,
             CyberEffect = CyberEffect,
             ExosuitRadio = ExosuitRadio,
+            IntercomClicks = IntercomClicks,
+            ProceduralNpcVariance = ProceduralNpcVariance,
             ExosuitMix = ExosuitMix,
             GekThroat = GekThroat,
             MonolithChorus = MonolithChorus,
